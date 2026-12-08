@@ -59,6 +59,7 @@ utils = { path = "../../components/utils", features = ["build"] }
 default = ["alloc"]
 
 test = ["apps/nk3-test", "utils/test"]
+composite-sig = ["apps/composite-sig"]
 develop = ["no-encrypted-storage", "apps/no-reset-time-window", "log-traceP"]
 develop-no-press = ["develop", "no-buttons"]
 provisioner = ["apps/nk3-provisioner", "boards/provisioner", "write-undefined-flash", "no-buttons", "apps/no-reset-time-window", "lpc55-hardware-checks"]

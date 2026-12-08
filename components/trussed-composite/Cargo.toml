@@ -1,0 +1,20 @@
+[package]
+name = "trussed-composite"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+description = "Trussed extension and backend service for composite ML-DSA-87 + ECDSA P-384 keys and signatures"
+
+[dependencies]
+composite-mldsa-p384 = { path = "../composite-mldsa-p384" }
+littlefs2-core = "0.1"
+rand_core = { version = "0.6", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+trussed = { workspace = true, default-features = false, features = ["crypto-client", "serde-extensions"] }
+trussed-core = { workspace = true, features = ["p384"] }
+zeroize = { version = "1.9", default-features = false, features = ["zeroize_derive"] }
+
+[dev-dependencies]
+composite-mldsa-p384 = { path = "../composite-mldsa-p384", features = ["p384-software", "ssh"] }
+sha2 = "0.10.9"
+trussed = { workspace = true, features = ["crypto-client", "filesystem-client", "management-client", "p384", "serde-extensions", "ui-client", "virt"] }

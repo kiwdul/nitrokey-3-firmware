@@ -1,0 +1,14 @@
+[package]
+name = "mldsa87-native-sys"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR ISC OR MIT"
+description = "FFI bindings to pq-code-package/mldsa-native v2.1.0 (ML-DSA-87, REDUCE_RAM)"
+build = "build.rs"
+
+[features]
+default = []
+verify = []
+
+[build-dependencies]
+cc = "1"

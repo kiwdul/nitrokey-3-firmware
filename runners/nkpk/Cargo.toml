@@ -40,5 +40,6 @@ provisioner = ["apps/nkpk-provisioner", "boards/provisioner", "no-buttons", "app
 develop = ["no-buttons", "apps/no-reset-time-window"]
 
 no-buttons = ["boards/no-buttons"]
+composite-sig = ["apps/composite-sig-sw-p384", "boards/trussed-auth"]
 
 test = []

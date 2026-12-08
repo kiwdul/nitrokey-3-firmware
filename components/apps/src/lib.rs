@@ -341,6 +341,8 @@ type OpcardApp<R> = opcard::Card<Client<R>>;
 type PivApp<R> = piv_authenticator::Authenticator<Client<R>>;
 #[cfg(feature = "provisioner-app")]
 type ProvisionerApp<R> = provisioner_app::Provisioner<<R as Runner>::Store, Client<R>>;
+#[cfg(feature = "composite-sig")]
+type CompositeApp<R> = composite_app::App<Client<R>>;
 
 #[repr(u8)]
 pub enum CustomStatus {
@@ -383,6 +385,8 @@ pub struct Apps<R: Runner> {
     piv: Option<PivApp<R>>,
     #[cfg(feature = "provisioner-app")]
     provisioner: ProvisionerApp<R>,
+    #[cfg(feature = "composite-sig")]
+    composite: Option<CompositeApp<R>>,
 }
 
 const CLIENT_COUNT: usize = const {
@@ -393,6 +397,7 @@ const CLIENT_COUNT: usize = const {
         cfg!(feature = "piv-authenticator"),
         cfg!(feature = "provisioner-app"),
         cfg!(feature = "secrets-app"),
+        cfg!(feature = "composite-sig"),
     ];
 
     let mut n = 0;
@@ -526,7 +531,8 @@ impl<R: Runner> Apps<R> {
         #[cfg(any(
             feature = "opcard",
             feature = "secrets-app",
-            feature = "piv-authenticator"
+            feature = "piv-authenticator",
+            feature = "composite-sig"
         ))]
         let is_nfc_powered = runner.is_nfc_powered();
         let migrated_successfully = !init_status.contains(InitStatus::MIGRATION_ERROR);
@@ -553,6 +559,10 @@ impl<R: Runner> Apps<R> {
         #[cfg(feature = "provisioner-app")]
         let provisioner = App::new(runner, client_builder, provisioner, &());
 
+        #[cfg(feature = "composite-sig")]
+        let composite = (!is_nfc_powered && migrated_successfully)
+            .then(|| App::new(runner, client_builder, (), &()));
+
         Self {
             #[cfg(feature = "fido-authenticator")]
             fido,
@@ -566,6 +576,8 @@ impl<R: Runner> Apps<R> {
             piv,
             #[cfg(feature = "provisioner-app")]
             provisioner,
+            #[cfg(feature = "composite-sig")]
+            composite,
             admin,
         }
     }
@@ -689,7 +701,7 @@ impl<R: Runner> Apps<R> {
     where
         F: FnOnce(&mut [&mut dyn ApduApp]) -> T,
     {
-        let mut apps: Vec<&mut dyn ApduApp, 7> = Default::default();
+        let mut apps: Vec<&mut dyn ApduApp, 8> = Default::default();
 
         // App 1: ndef
         #[cfg(feature = "ndef-app")]
@@ -726,6 +738,12 @@ impl<R: Runner> Apps<R> {
         #[cfg(feature = "provisioner-app")]
         apps.push(&mut self.provisioner).ok().unwrap();
 
+        // App 8: composite-sig (experimental)
+        #[cfg(feature = "composite-sig")]
+        if let Some(composite) = self.composite.as_mut() {
+            apps.push(composite).ok().unwrap();
+        }
+
         f(&mut apps)
     }
 
@@ -733,7 +751,7 @@ impl<R: Runner> Apps<R> {
     where
         F: FnOnce(&mut [&mut dyn CtaphidApp<'static>]) -> T,
     {
-        let mut apps: Vec<&mut dyn CtaphidApp<'static>, 4> = Default::default();
+        let mut apps: Vec<&mut dyn CtaphidApp<'static>, 5> = Default::default();
 
         #[cfg(feature = "fido-authenticator")]
         if let Some(fido) = self.fido.as_mut() {
@@ -752,6 +770,12 @@ impl<R: Runner> Apps<R> {
         // App 4: provisioner
         #[cfg(feature = "provisioner-app")]
         apps.push(&mut self.provisioner).ok().unwrap();
+
+        // App 5: composite-sig (experimental)
+        #[cfg(feature = "composite-sig")]
+        if let Some(composite) = self.composite.as_mut() {
+            apps.push(composite).ok().unwrap();
+        }
 
         f(&mut apps)
     }
@@ -1186,6 +1210,37 @@ impl<R: Runner> App<R> for ProvisionerApp<R> {
     fn channel() -> &'static TrussedChannel {
         static CHANNEL: TrussedChannel = TrussedChannel::new();
         &CHANNEL
+    }
+
+    fn interrupt() -> Option<&'static InterruptFlag> {
+        static INTERRUPT: InterruptFlag = InterruptFlag::new();
+        Some(&INTERRUPT)
+    }
+}
+
+#[cfg(feature = "composite-sig")]
+impl<R: Runner> App<R> for CompositeApp<R> {
+    const CLIENT_ID: &'static Path = path!("compsig");
+
+    type Data = ();
+    type Config = ();
+
+    fn with_client(_runner: &R, trussed: Client<R>, _: (), _: &()) -> Self {
+        Self::new(trussed, <Self as App<R>>::interrupt())
+    }
+
+    fn channel() -> &'static TrussedChannel {
+        static CHANNEL: TrussedChannel = TrussedChannel::new();
+        &CHANNEL
+    }
+
+    fn backends(_runner: &R, _: &()) -> &'static [BackendId<Backend>] {
+        const BACKENDS_COMPOSITE: &[BackendId<Backend>] = &[
+            BackendId::Custom(Backend::Composite),
+            BackendId::Custom(Backend::Auth),
+            BackendId::Core,
+        ];
+        BACKENDS_COMPOSITE
     }
 
     fn interrupt() -> Option<&'static InterruptFlag> {

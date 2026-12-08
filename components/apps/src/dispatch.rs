@@ -1,6 +1,8 @@
 #[cfg(not(feature = "se050"))]
 use core::marker::PhantomData;
 
+#[cfg(all(feature = "composite-sig", feature = "se050"))]
+use trussed::types::CoreContext;
 use trussed::{service::ServiceResources, types::Context, Platform};
 use trussed_core::{
     api::{reply, request, Reply, Request},
@@ -49,10 +51,22 @@ use super::migrations::SE050_BACKEND_FS_LAYOUT;
 #[cfg(feature = "piv-authenticator")]
 use trussed_hpke::HpkeExtension;
 
+#[cfg(feature = "composite-sig")]
+use trussed_composite::{
+    backend::{CompositeBackend, CompositeContext},
+    CompositeExtension,
+};
+#[cfg(all(feature = "composite-sig", feature = "se050"))]
+use trussed_composite::{backend::P384Provider, P384BackendKind};
+#[cfg(all(feature = "composite-sig", not(feature = "se050")))]
+use trussed_composite::backend::CoreP384Provider;
+
 pub struct Dispatch<T = (), D = ()> {
     #[cfg(feature = "backend-auth")]
     auth: AuthBackend,
     staging: StagingBackend,
+    #[cfg(feature = "composite-sig")]
+    composite: CompositeBackend,
     #[cfg(feature = "se050")]
     pub(crate) se050: Option<Se050Backend<T, D>>,
     #[cfg(not(feature = "se050"))]
@@ -64,6 +78,8 @@ pub struct DispatchContext {
     #[cfg(feature = "backend-auth")]
     auth: AuthContext,
     staging: StagingContext,
+    #[cfg(feature = "composite-sig")]
+    composite: CompositeContext,
     #[cfg(feature = "se050")]
     se050: Se050Context,
 }
@@ -113,6 +129,11 @@ const NAMESPACE: trussed_se050_backend::namespacing::Namespace = {
             client: path!("piv"),
             value: NamespaceValue::Client3,
         },
+        #[cfg(feature = "composite-sig")]
+        NamespaceItem {
+            client: path!("compsig"),
+            value: NamespaceValue::Client4,
+        },
     ])
 };
 
@@ -129,6 +150,8 @@ impl<T: Twi, D: Delay> Dispatch<T, D> {
             #[cfg(feature = "backend-auth")]
             auth: AuthBackend::new(auth_location, TRUSSED_AUTH_FS_LAYOUT),
             staging: build_staging_backend(),
+            #[cfg(feature = "composite-sig")]
+            composite: CompositeBackend::new(),
             #[cfg(feature = "se050")]
             se050: se050.map(|driver| {
                 Se050Backend::new(
@@ -156,6 +179,8 @@ impl<T: Twi, D: Delay> Dispatch<T, D> {
         Self {
             auth: AuthBackend::with_hw_key(auth_location, hw_key, TRUSSED_AUTH_FS_LAYOUT),
             staging: build_staging_backend(),
+            #[cfg(feature = "composite-sig")]
+            composite: CompositeBackend::new(),
             #[cfg(feature = "se050")]
             se050: se050.map(|driver| {
                 Se050Backend::new(
@@ -226,6 +251,8 @@ impl<T: Twi, D: Delay> ExtensionDispatch for Dispatch<T, D> {
                 .request(&mut ctx.core, &mut ctx.backends.se050, request, resources),
             #[cfg(feature = "se050")]
             Backend::Se050Manage => Err(TrussedError::RequestNotAvailable),
+            #[cfg(feature = "composite-sig")]
+            Backend::Composite => Err(TrussedError::RequestNotAvailable),
         }
     }
 
@@ -361,6 +388,57 @@ impl<T: Twi, D: Delay> ExtensionDispatch for Dispatch<T, D> {
                 }
                 _ => Err(TrussedError::RequestNotAvailable),
             },
+            #[cfg(feature = "composite-sig")]
+            Backend::Composite => match extension {
+                Extension::Composite => {
+                    let _ = &ctx.backends.composite;
+                    let req = <CompositeExtension as trussed_core::serde_extensions::Extension>::deserialize_request(request)?;
+                    #[cfg(feature = "se050")]
+                    let rep = {
+                        struct Se050P384Provider<'a, T, D> {
+                            se050: &'a mut Se050Backend<T, D>,
+                            se050_ctx: &'a mut Se050Context,
+                        }
+                        impl<T: Twi, D: Delay, P: Platform> P384Provider<P>
+                            for Se050P384Provider<'_, T, D>
+                        {
+                            fn backend_kind(&self) -> P384BackendKind {
+                                P384BackendKind::Se050
+                            }
+                            fn handle_request(
+                                &mut self,
+                                core_ctx: &mut CoreContext,
+                                request: &Request,
+                                resources: &mut ServiceResources<P>,
+                            ) -> Result<Reply, TrussedError> {
+                                self.se050
+                                    .request(core_ctx, self.se050_ctx, request, resources)
+                            }
+                        }
+                        let se050 = self.se050.as_mut().ok_or(TrussedError::GeneralError)?;
+                        let mut provider = Se050P384Provider {
+                            se050,
+                            se050_ctx: &mut ctx.backends.se050,
+                        };
+                        self.composite.handle_request(
+                            &mut ctx.core,
+                            &req,
+                            resources,
+                            &mut provider,
+                        )?
+                    };
+                    #[cfg(not(feature = "se050"))]
+                    let rep = self.composite.handle_request(
+                        &mut ctx.core,
+                        &req,
+                        resources,
+                        &mut CoreP384Provider,
+                    )?;
+                    <CompositeExtension as trussed_core::serde_extensions::Extension>::serialize_reply(&rep)
+                }
+                #[allow(unreachable_patterns)]
+                _ => Err(TrussedError::RequestNotAvailable),
+            },
             _ => Err(TrussedError::RequestNotAvailable),
         }
     }
@@ -380,6 +458,8 @@ pub enum Backend {
     #[cfg(feature = "se050")]
     /// Separate BackendId to prevent non-priviledged apps from accessing the manage Extension
     Se050Manage,
+    #[cfg(feature = "composite-sig")]
+    Composite,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -395,6 +475,8 @@ pub enum Extension {
     Se050Manage,
     #[cfg(feature = "piv-authenticator")]
     Hpke,
+    #[cfg(feature = "composite-sig")]
+    Composite,
 }
 
 impl From<Extension> for u8 {
@@ -411,6 +493,8 @@ impl From<Extension> for u8 {
             Extension::FsInfo => 7,
             #[cfg(feature = "piv-authenticator")]
             Extension::Hpke => 8,
+            #[cfg(feature = "composite-sig")]
+            Extension::Composite => 9,
         }
     }
 }
@@ -431,6 +515,8 @@ impl TryFrom<u8> for Extension {
             7 => Ok(Extension::FsInfo),
             #[cfg(feature = "piv-authenticator")]
             8 => Ok(Extension::Hpke),
+            #[cfg(feature = "composite-sig")]
+            9 => Ok(Extension::Composite),
             _ => Err(TrussedError::InternalError),
         }
     }
@@ -485,6 +571,13 @@ impl<T: Twi, D: Delay> ExtensionId<HpkeExtension> for Dispatch<T, D> {
     type Id = Extension;
 
     const ID: Self::Id = Self::Id::Hpke;
+}
+
+#[cfg(feature = "composite-sig")]
+impl<T: Twi, D: Delay> ExtensionId<CompositeExtension> for Dispatch<T, D> {
+    type Id = Extension;
+
+    const ID: Self::Id = Self::Id::Composite;
 }
 
 #[cfg(test)]

@@ -1,0 +1,22 @@
+[package]
+name = "composite-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+description = "Experimental Nitrokey 3 CTAPHID/APDU application for RFC 10073 ML-DSA-87 + ECDSA P-384 composite signatures"
+
+[dependencies]
+apdu-app = "0.2"
+ctaphid-app = "0.2"
+heapless = { workspace = true }
+heapless-bytes = "0.5"
+iso7816 = "0.2"
+trussed-auth = "0.5"
+trussed-composite = { path = "../trussed-composite" }
+trussed-core = { workspace = true, features = ["ui-client"] }
+zeroize = { version = "1.9", default-features = false }
+
+[dev-dependencies]
+composite-mldsa-p384 = { path = "../composite-mldsa-p384", features = ["p384-software", "ssh"] }
+trussed = { workspace = true, features = ["crypto-client", "filesystem-client", "management-client", "p384", "serde-extensions", "ui-client", "virt"] }
+trussed-auth-backend = "0.2"

@@ -36,6 +36,7 @@ utils = { path = "../../components/utils", features = ["build"] }
 [features]
 test = ["apps/nk3-test"]
 provisioner = ["apps/nk3-provisioner"]
+composite-sig = ["apps/composite-sig-sw-p384"]
 
 # SCSI block device over USB/IP
 scsi = ["usb-classes/scsi", "dep:aes"]
